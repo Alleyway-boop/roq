@@ -857,8 +857,9 @@ mod tests {
             Engine::Mysql,
         )
         .unwrap_err();
+        // 文案点名的是命令行 flag 的写法 `--password-env`（连字符），不是 INI 键 password_env
         assert!(
-            err.contains("password_env"),
+            err.contains("--password-env"),
             "报错应引导 --password-env：{}",
             err
         );
