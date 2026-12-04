@@ -8,7 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). V
 
 ## [Unreleased]
 
-## [2.0.0] — 2026-11-17
+## [2.0.0] — 2026-12-04
 
 ### Added
 
@@ -41,8 +41,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). V
 
 ## [1.0.0] — 2026-11-17
 
-First stable release of the MySQL-only tool (tag applied retroactively to the master state
-that preceded the dual-engine work).
+The MySQL-only tool in its final state, numbered retroactively. No tag and no binaries were
+published under this version — the changes below first shipped as part of v2.0.0.
 
 ### Added
 
