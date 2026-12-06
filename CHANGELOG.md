@@ -8,6 +8,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). V
 
 ## [Unreleased]
 
+## [2.0.1] — 2026-12-06
+
+### Changed
+
+- The connection layer now accepts only gate-approved SQL (`GatedSql`, constructible only by the gate), so "every statement passes the gate" is enforced by the compiler. `config test` version probes now go through the gate as well.
+- Gate dialect differences are consolidated into a single `Dialect` data structure; added Oracle adversarial tests (backslash before a closing quote, trailing `--`, `#` inside string literals).
+- Audit entries are built with the named-field `AuditEntry`; audit outcomes and exit codes come from a single `Outcome` enum; connection and query errors use `RoqError`, and the connection layer no longer prints to stderr itself, so connection failures are reported once.
+- Internal modules split: `shortcut.rs`, `archive.rs`, `conn/mod.rs` + `conn/oracle.rs`, `error.rs`.
+- Fewer allocations in TSV/JSON/CSV rendering, the query row loop, and `roq diff` row digests (digest values unchanged).
+- Package description, `config add` usage text, and developer docs now describe the dual-engine tool.
+
+### Fixed
+
+- A failed write or flush of query output was previously audited as `ok` with exit code 0; it is now audited as `exec-error` and exits with code 3.
+- `roq diff` wrote an invalid JSON audit line when a profile was missing; the line is now valid JSON.
+
 ## [2.0.0] — 2026-12-04
 
 ### Added
