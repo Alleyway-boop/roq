@@ -52,14 +52,20 @@ pub fn tsv_cell(cell: CellValue) -> String {
         CellValue::Num(n) => n,
         CellValue::Text(t) => t,
     };
-    raw.chars()
-        .flat_map(|c| match c {
-            '\t' => "\\t".chars().collect::<Vec<char>>(),
-            '\r' => "\\r".chars().collect::<Vec<char>>(),
-            '\n' => "\\n".chars().collect::<Vec<char>>(),
-            _ => vec![c],
-        })
-        .collect()
+    // 无需转义时直接复用原字符串，避免逐字符重建
+    if !raw.contains(['\t', '\r', '\n']) {
+        return raw;
+    }
+    let mut escaped = String::with_capacity(raw.len() + 8);
+    for c in raw.chars() {
+        match c {
+            '\t' => escaped.push_str("\\t"),
+            '\r' => escaped.push_str("\\r"),
+            '\n' => escaped.push_str("\\n"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 /// mysql Value 的 TSV 兼容入口：归一后转义（等价于 tsv_cell(raw_cell(value))）。
@@ -91,6 +97,30 @@ pub fn json_cell(cell: CellValue) -> String {
     }
 }
 
+/// 借用版 json_cell：渲染整表时避免逐单元格 clone。
+fn json_cell_ref(cell: &CellValue) -> String {
+    match cell {
+        CellValue::Null => "null".to_string(),
+        CellValue::Num(n) => n.clone(),
+        CellValue::Text(t) => format!("\"{}\"", json_escape(t)),
+    }
+}
+
+/// 借用版 csv_cell：渲染整表时避免逐单元格 clone。
+fn csv_cell_ref(cell: &CellValue) -> String {
+    match cell {
+        CellValue::Null => String::new(),
+        CellValue::Num(n) => n.clone(),
+        CellValue::Text(t) => {
+            if t.contains(',') || t.contains('"') || t.contains('\n') || t.contains('\r') {
+                format!("\"{}\"", t.replace('"', "\"\""))
+            } else {
+                t.clone()
+            }
+        }
+    }
+}
+
 /// 渲染完整 JSON 结果文档（单行紧凑，便于管道 jq）：
 /// {"columns":[...],"rows":[[...]],"rows_returned":N,"truncated":bool,"elapsedMs":N}
 #[allow(clippy::too_many_arguments)]
@@ -110,7 +140,7 @@ pub fn render_json(
             format!(
                 "[{}]",
                 row.iter()
-                    .map(|cell| json_cell(cell.clone()))
+                    .map(json_cell_ref)
                     .collect::<Vec<_>>()
                     .join(",")
             )
@@ -136,7 +166,7 @@ pub fn render_csv(columns: &[String], rows: &[Vec<CellValue>]) -> String {
     out.push_str(&header.join(","));
     for row in rows {
         out.push('\n');
-        let cells: Vec<String> = row.iter().map(|cell| csv_cell(cell.clone())).collect();
+        let cells: Vec<String> = row.iter().map(csv_cell_ref).collect();
         out.push_str(&cells.join(","));
     }
     out
@@ -353,6 +383,17 @@ mod tests {
             raw_cell(Value::Bytes(b"bytes".to_vec())),
             CellValue::Text(t) if t == "bytes"
         ));
+    }
+
+    #[test]
+    fn tsv_cell_escapes_control_chars_and_keeps_unicode() {
+        assert_eq!(tsv_cell(CellValue::Null), "\\N");
+        assert_eq!(tsv_cell(CellValue::Num("42".into())), "42");
+        assert_eq!(tsv_cell(CellValue::Text("a\tb".into())), "a\\tb");
+        assert_eq!(tsv_cell(CellValue::Text("a\rb".into())), "a\\rb");
+        assert_eq!(tsv_cell(CellValue::Text("a\nb".into())), "a\\nb");
+        assert_eq!(tsv_cell(CellValue::Text("中文\t值".into())), "中文\\t值");
+        assert_eq!(tsv_cell(CellValue::Text(String::new())), "");
     }
 
     #[test]

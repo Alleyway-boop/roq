@@ -131,26 +131,21 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
                 );
             }
         };
-        lines.push(
-            cells
-                .iter()
-                .cloned()
-                .map(tsv_cell)
-                .collect::<Vec<_>>()
-                .join("\t"),
-        );
+        // 每个单元格只转义一次：存档行与终端展示行共用同一份转义结果
+        let escaped_cells: Vec<String> = cells.iter().cloned().map(tsv_cell).collect();
+        lines.push(escaped_cells.join("\t"));
         match cli.format {
             // TSV 流式逐行写终端；--max-cell 仅此格式生效（json/csv 是交换格式，截断即造假数据）。
             OutputFormat::Tsv => {
-                let display: String = cells
+                let display: String = escaped_cells
                     .into_iter()
-                    .map(|cell| {
-                        let escaped = tsv_cell(cell);
-                        let shown = truncate_cell(escaped.clone(), display_max_cell);
-                        if shown != escaped {
+                    .map(|escaped| {
+                        if escaped.chars().count() > display_max_cell {
                             cell_truncated = true;
+                            truncate_cell(escaped, display_max_cell)
+                        } else {
+                            escaped
                         }
-                        shown
                     })
                     .collect::<Vec<_>>()
                     .join("\t");
