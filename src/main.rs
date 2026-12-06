@@ -11,12 +11,9 @@ use roq::cmd_diff;
 use roq::cmd_log;
 use roq::cmd_skill;
 use roq::config::{load_config_sources, print_profiles};
+use roq::error::Outcome;
 use roq::gate::gate;
 use roq::query;
-
-/// 退出码：0 成功；1 用法/配置错误；2 语句被闸门拒绝；3 连接/执行错误。
-const EXIT_USAGE: u8 = 1;
-const EXIT_GATE_REJECTED: u8 = 2;
 
 fn run() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -29,7 +26,7 @@ fn run() -> ExitCode {
                 return ExitCode::from(0);
             }
             eprintln!("用法错误：{}", msg);
-            return ExitCode::from(EXIT_USAGE);
+            return Outcome::ConfigError.to_exit();
         }
     };
     match command {
@@ -46,7 +43,7 @@ fn run_query(cli: Cli) -> ExitCode {
         Ok(profiles) => profiles,
         Err(msg) => {
             eprintln!("{}", msg);
-            return ExitCode::from(EXIT_USAGE);
+            return Outcome::ConfigError.to_exit();
         }
     };
     if cli.list {
@@ -63,13 +60,13 @@ fn run_query(cli: Cli) -> ExitCode {
                 profile: &cli.profile,
                 sql: cli.sql.as_deref().unwrap_or(""),
                 ms: start.elapsed().as_millis(),
-                outcome: "config-error",
+                outcome: Outcome::ConfigError.as_str(),
                 reason: Some("profile-missing"),
                 ..Default::default()
             }
             .to_line(),
         );
-        return ExitCode::from(EXIT_USAGE);
+        return Outcome::ConfigError.to_exit();
     };
     // 手写 SQL 原样直取；快捷子命令按 profile 引擎物化为具体 SQL。
     // 物化失败（表名/过滤模式不合法、oracle explain）按用法错误处理并落审计。
@@ -84,16 +81,16 @@ fn run_query(cli: Cli) -> ExitCode {
                         &AuditEntry {
                             profile: &cli.profile,
                             engine: profile.engine.as_str(),
-                            outcome: "config-error",
+                            outcome: Outcome::ConfigError.as_str(),
                             reason: Some(&msg),
                             ..Default::default()
                         }
                         .to_line(),
                     );
-                    return ExitCode::from(EXIT_USAGE);
+                    return Outcome::ConfigError.to_exit();
                 }
             },
-            None => { eprintln!("缺少 SQL 语句。运行 roq --help 查看用法。"); return ExitCode::from(EXIT_USAGE); }
+            None => { eprintln!("缺少 SQL 语句。运行 roq --help 查看用法。"); return Outcome::ConfigError.to_exit(); }
         },
     };
     let sql = match gate(&sql, profile.engine) {
@@ -106,13 +103,13 @@ fn run_query(cli: Cli) -> ExitCode {
                     engine: profile.engine.as_str(),
                     db: &profile.database,
                     sql: &sql,
-                    outcome: "gate-rejected",
+                    outcome: Outcome::GateRejected.as_str(),
                     reason: Some(&reason),
                     ..Default::default()
                 }
                 .to_line(),
             );
-            return ExitCode::from(EXIT_GATE_REJECTED);
+            return Outcome::GateRejected.to_exit();
         }
     };
     query::execute(&cli, profile, &sql)

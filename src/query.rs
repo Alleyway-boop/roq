@@ -12,6 +12,7 @@ use crate::audit::{append_audit_log, AuditEntry};
 use crate::cli::Cli;
 use crate::config::Profile;
 use crate::conn::connect_readonly;
+use crate::error::Outcome;
 use crate::gate::GatedSql;
 use crate::render::{
     is_get_ddl, is_show_create, render_csv, render_json, terminal_max_cell, truncate_cell,
@@ -35,12 +36,11 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
     }
     let start = Instant::now();
     // 统一的"记审计并退出"出口，保证失败路径无一漏记。
-    let log_exit = |outcome: &str,
+    let log_exit = |outcome: Outcome,
                     reason: &str,
                     rows: usize,
                     truncated: bool,
-                    result_file: &str,
-                    code: u8|
+                    result_file: &str|
      -> ExitCode {
         append_audit_log(
             &AuditEntry {
@@ -51,13 +51,13 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
                 rows,
                 truncated,
                 ms: start.elapsed().as_millis(),
-                outcome,
+                outcome: outcome.as_str(),
                 reason: Some(reason),
                 result_file,
             }
             .to_line(),
         );
-        ExitCode::from(code)
+        outcome.to_exit()
     };
     // 输出目标：--out 写文件（不可写即用法错误，查询不执行）；否则终端 stdout。
     let stdout = std::io::stdout();
@@ -67,7 +67,7 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
             Err(e) => {
                 eprintln!("[roq] 无法创建输出文件 {}：{}", path.display(), e);
                 let reason = format!("create-out-file: {e}");
-                return log_exit("config-error", &reason, 0, false, "", 1);
+                return log_exit(Outcome::ConfigError, &reason, 0, false, "");
             }
         },
         None => Box::new(BufWriter::new(stdout.lock())),
@@ -77,18 +77,18 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
         Ok(password) => password,
         Err(reason) => {
             eprintln!("[roq] {}", reason);
-            return log_exit("config-error", &reason, 0, false, "", 1);
+            return log_exit(Outcome::ConfigError, &reason, 0, false, "");
         }
     };
     let mut conn = match connect_readonly(profile, &password, &notice) {
         Ok(conn) => conn,
-        Err(reason) => return log_exit("connect-error", &reason, 0, false, "", 3),
+        Err(reason) => return log_exit(Outcome::ConnectError, &reason, 0, false, ""),
     };
     let mut result = match conn.query(gated) {
         Ok(result) => result,
         Err(e) => {
             eprintln!("[roq] 执行失败：{}", e);
-            return log_exit("exec-error", &e, 0, false, "", 3);
+            return log_exit(Outcome::ExecError, &e, 0, false, "");
         }
     };
     let columns: Vec<String> = result.columns().to_vec();
@@ -107,7 +107,13 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
     if cli.format == OutputFormat::Tsv {
         if let Err(e) = writeln!(out, "{}", columns.join("\t")) {
             eprintln!("[roq] 写出结果失败：{}", e);
-            return log_exit("exec-error", &format!("write-output: {e}"), 0, false, "", 3);
+            return log_exit(
+                Outcome::ExecError,
+                &format!("write-output: {e}"),
+                0,
+                false,
+                "",
+            );
         }
     }
     let mut rows_out = 0usize;
@@ -126,12 +132,11 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
                         .unwrap_or_default(),
                 };
                 return log_exit(
-                    "exec-error",
+                    Outcome::ExecError,
                     &format!("read-row: {e}"),
                     rows_out,
                     false,
                     &partial,
-                    3,
                 );
             }
         };
@@ -156,12 +161,11 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
                 if let Err(e) = writeln!(out, "{}", display) {
                     eprintln!("[roq] 写出结果失败：{}", e);
                     return log_exit(
-                        "exec-error",
+                        Outcome::ExecError,
                         &format!("write-output: {e}"),
                         rows_out,
                         false,
                         "",
-                        3,
                     );
                 }
             }
@@ -181,12 +185,11 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
             ) {
                 eprintln!("[roq] 写出结果失败：{}", e);
                 return log_exit(
-                    "exec-error",
+                    Outcome::ExecError,
                     &format!("write-output: {e}"),
                     rows_out,
                     truncated,
                     "",
-                    3,
                 );
             }
         }
@@ -194,12 +197,11 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
             if let Err(e) = writeln!(out, "{}", render_csv(&columns, &raw_rows)) {
                 eprintln!("[roq] 写出结果失败：{}", e);
                 return log_exit(
-                    "exec-error",
+                    Outcome::ExecError,
                     &format!("write-output: {e}"),
                     rows_out,
                     truncated,
                     "",
-                    3,
                 );
             }
         }
@@ -208,12 +210,11 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
     if let Err(e) = out.flush() {
         eprintln!("[roq] 写出结果失败：{}", e);
         return log_exit(
-            "exec-error",
+            Outcome::ExecError,
             &format!("write-output: {e}"),
             rows_out,
             truncated,
             "",
-            3,
         );
     }
     // --out 替代自动存档（文件已是全量结果），审计 result 记该路径。
@@ -228,7 +229,11 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
         notice(format!(
             "[roq] tsv 单元格超 --max-cell={} 已截断；全量见存档 {}（或改用 --format json）",
             cli.max_cell,
-            if result_file.is_empty() { "失败" } else { &result_file }
+            if result_file.is_empty() {
+                "失败"
+            } else {
+                &result_file
+            }
         ));
     }
     notice(format!(
@@ -248,5 +253,5 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
             &result_file
         }
     ));
-    log_exit("ok", "", rows_out, truncated, &result_file, 0)
+    log_exit(Outcome::Ok, "", rows_out, truncated, &result_file)
 }

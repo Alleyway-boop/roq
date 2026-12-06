@@ -13,6 +13,7 @@ use crate::audit::{append_audit_log, AuditEntry};
 use crate::cli::DiffArgs;
 use crate::config::{load_config_sources, Profile};
 use crate::conn::connect_readonly;
+use crate::error::Outcome;
 use crate::gate::GatedSql;
 use crate::gate::gate;
 use crate::render::{tsv_cell, CellValue};
@@ -57,7 +58,7 @@ pub fn run(args: DiffArgs) -> ExitCode {
         Ok(profiles) => profiles,
         Err(msg) => {
             eprintln!("[roq diff] {}", msg);
-            return ExitCode::from(1);
+            return Outcome::ConfigError.to_exit();
         }
     };
     let (left_profile, right_profile) = match (profiles.get(&left_name), profiles.get(&right_name))
@@ -76,13 +77,13 @@ pub fn run(args: DiffArgs) -> ExitCode {
                 &AuditEntry {
                     profile: &left_name,
                     sql: &raw_sql,
-                    outcome: "config-error",
+                    outcome: Outcome::ConfigError.as_str(),
                     reason: Some(&reason),
                     ..Default::default()
                 }
                 .to_line(),
             );
-            return ExitCode::from(1);
+            return Outcome::ConfigError.to_exit();
         }
     };
     // 跨引擎比对无意义：闸门语义与类型口径随引擎不同，配置即错误（先于闸门整体拒绝并留痕）
@@ -96,13 +97,13 @@ pub fn run(args: DiffArgs) -> ExitCode {
                 profile: &left_name,
                 engine: left_profile.engine.as_str(),
                 sql: &raw_sql,
-                outcome: "config-error",
+                outcome: Outcome::ConfigError.as_str(),
                 reason: Some("cross-engine"),
                 ..Default::default()
             }
             .to_line(),
         );
-        return ExitCode::from(1);
+        return Outcome::ConfigError.to_exit();
     }
     // 闸门一次（同一 SQL 两侧共用，引擎取左侧；跨引擎组合已在闸门前拒绝），拒绝即整体拒绝并留痕
     let sql = match gate(&raw_sql, left_profile.engine) {
@@ -115,13 +116,13 @@ pub fn run(args: DiffArgs) -> ExitCode {
                     engine: left_profile.engine.as_str(),
                     db: &left_profile.database,
                     sql: &raw_sql,
-                    outcome: "gate-rejected",
+                    outcome: Outcome::GateRejected.as_str(),
                     reason: Some(&reason),
                     ..Default::default()
                 }
                 .to_line(),
             );
-            return ExitCode::from(2);
+            return Outcome::GateRejected.to_exit();
         }
     };
     // 逐侧执行并各记一条审计；任一侧失败即中止（对账无意义）
@@ -138,7 +139,7 @@ pub fn run(args: DiffArgs) -> ExitCode {
                         rows: side.rows.len(),
                         truncated: side.truncated,
                         ms: side.elapsed_ms,
-                        outcome: "ok",
+                        outcome: Outcome::Ok.as_str(),
                         reason: Some("diff-side"),
                         result_file: "",
                     }
@@ -160,7 +161,7 @@ pub fn run(args: DiffArgs) -> ExitCode {
                     }
                     .to_line(),
                 );
-                return ExitCode::from(if outcome == "config-error" { 1 } else { 3 });
+                return if outcome == Outcome::ConfigError.as_str() { Outcome::ConfigError } else { Outcome::ExecError }.to_exit();
             }
         }
     }
@@ -189,18 +190,18 @@ fn fetch_side(
     let start = Instant::now();
     let password = profile
         .resolved_password(name)
-        .map_err(|e| ("config-error".to_string(), e))?;
+        .map_err(|e| (Outcome::ConfigError.as_str().to_string(), e))?;
     let mut conn =
         connect_readonly(profile, &password, &|msg| eprintln!("{}", msg))
-            .map_err(|e| ("connect-error".to_string(), e))?;
+            .map_err(|e| (Outcome::ConnectError.as_str().to_string(), e))?;
     let mut result = conn
         .query(sql)
-        .map_err(|e| ("exec-error".to_string(), e))?;
+        .map_err(|e| (Outcome::ExecError.as_str().to_string(), e))?;
     let columns: Vec<String> = result.columns().to_vec();
     let mut rows: Vec<Vec<CellValue>> = Vec::new();
     while rows.len() < max_rows {
         let Some(row) = result.next() else { break };
-        let row = row.map_err(|e| ("exec-error".to_string(), format!("read-row: {e}")))?;
+        let row = row.map_err(|e| (Outcome::ExecError.as_str().to_string(), format!("read-row: {e}")))?;
         rows.push(row);
     }
     let truncated = result.next().is_some();

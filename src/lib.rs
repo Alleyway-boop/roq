@@ -28,6 +28,7 @@ pub mod config;
 pub mod conn;
 #[cfg(windows)]
 pub mod dpapi;
+pub mod error;
 pub mod gate;
 pub mod query;
 pub mod render;
