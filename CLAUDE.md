@@ -25,13 +25,15 @@ CHANGELOG 与 docs/ 下的说明文档默认英文；`docs/superpowers/` 是开�
 | 文件 | 职责 |
 | --- | --- |
 | `cli.rs` | 参数解析与用法文本（手写解析，未知 flag 直接报用法错误） |
+| `shortcut.rs` | 快捷子命令意图（`Shortcut`）与按引擎物化 SQL；只生成 SQL，生成后必须走闸门 |
 | `config.rs` | profile 加载（`~/.roq/profiles.d` 一项目一文件，跨文件同名节报错） |
 | `gate.rs` | 本地只读闸门（白名单/多语句/禁词/注释，按引擎分流方言），产出 `GatedSql` |
-| `conn.rs` | 连接适配层：MySQL / Oracle 驱动差异、会话只读断言、类型归一，对外只见 `RoqConn` |
+| `conn/` | 连接适配层：`mod.rs` 放 `RoqConn`、MySQL 建连与会话只读断言，`oracle.rs` 放 Oracle 建连与按列类型归一；对外只见 `RoqConn` |
 | `query.rs` | 执行编排：取行、输出、存档与审计 |
 | `dpapi.rs` | Windows DPAPI 密码加解密（仅 Windows 编译） |
 | `render.rs` | tsv/json/csv 渲染与行数、单元格限额 |
-| `audit.rs` | 审计日志（月度 jsonl）与结果存档 |
+| `audit.rs` | 审计日志（月度 jsonl），以具名字段的 `AuditEntry` 构造 |
+| `archive.rs` | 查询结果全文存档（TSV，项目目录优先） |
 | `cmd_config.rs` / `cmd_log.rs` / `cmd_skill.rs` / `cmd_diff.rs` | config / log / skill / diff 子命令 |
 | `cmd_config_migrate.rs` | `config migrate`：历史明文密码就地转 DPAPI 密文（只改 `password=` 行、写前解密校验、幂等） |
 | `skill/roq/SKILL.md` | AI 使用技能规范源，随二进制分发（`roq skill install`） |
