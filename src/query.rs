@@ -7,7 +7,8 @@ use std::io::{BufWriter, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use crate::audit::{append_audit_log, save_result, AuditEntry};
+use crate::archive::save_result;
+use crate::audit::{append_audit_log, AuditEntry};
 use crate::cli::Cli;
 use crate::config::Profile;
 use crate::conn::connect_readonly;
