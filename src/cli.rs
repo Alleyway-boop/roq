@@ -449,7 +449,7 @@ fn config_usage() -> String {
         "roq config —— 连接配置管理".to_string(),
         String::new(),
         "用法:".to_string(),
-        "  roq config add <名> --host 主机 --user 用户 [--password 密码 | --password-env 变量名] --database 库 [--port 3306] [--engine mysql|oracle] [--ssl] [--file 路径] [--update]".to_string(),
+        "  roq config add <名> --host 主机 --user 用户 [--password 密码 | --password-env 变量名] --database 库 [--port 端口（mysql 缺省 3306 / oracle 缺省 1521）] [--engine mysql|oracle] [--ssl] [--file 路径] [--update]".to_string(),
         "  roq config remove <名> [--file 路径] --yes".to_string(),
         "  roq config test <名>".to_string(),
         "  roq config list".to_string(),

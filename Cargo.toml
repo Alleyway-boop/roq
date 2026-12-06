@@ -3,7 +3,7 @@ name = "roq"
 version = "2.0.0"
 edition = "2021"
 authors = ["yuanfang"]
-description = "Read-only MySQL query CLI — 三层强制只读的数据库安全查询工具"
+description = "Read-only MySQL/Oracle query CLI — 三层强制只读的数据库安全查询工具"
 license = "MIT"
 
 [dependencies]

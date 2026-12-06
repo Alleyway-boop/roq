@@ -1,6 +1,6 @@
 # roq 开发守则
 
-只读 MySQL 查询 CLI（Rust 单二进制，~2.5MB）。安全是产品本体：**任何改动不得削弱三层只读保障**。
+只读数据库查询 CLI（MySQL / Oracle 双引擎，Rust 单二进制）。安全是产品本体：**任何改动不得削弱三层只读保障**。
 语言约定：CLI 可见文本、代码注释、CLAUDE.md、SKILL.md 一律中文；代码标识符英文；
 **README 为双语对照**（`README.md` 英文默认门面 + `README.zh-CN.md` 中文版，顶部互链，改动必须两份同步）；
 CHANGELOG 与 docs/ 下的说明文档默认英文；`docs/superpowers/` 是开发过程文档（设计/计划），**仅本地保留、不得提交**（已 gitignore，不要用 `-f` 加入），中文书写即可。
@@ -9,7 +9,7 @@ CHANGELOG 与 docs/ 下的说明文档默认英文；`docs/superpowers/` 是开�
 
 - `cargo test` —— 改任何代码前先跑，提交前必须全绿（含闸门注入负例）
 - `cargo install --path .` —— 更新本机 PATH 上的 roq（~/.cargo/bin；仓库根目录不放二进制副本，避免双份不同步）
-- 发版：改 `Cargo.toml` 版本 → `git tag vX.Y.Z` → push tag，CI 自动三平台构建并挂 GitHub Releases
+- 发版：改 `Cargo.toml` 版本 → 推 tag 前先预演三平台（非 Windows 测试本机跑不到）→ `git tag vX.Y.Z` → push tag，CI 自动三平台构建并挂 GitHub Releases
 
 ## 红线（改动需最严格审查）
 
@@ -17,7 +17,7 @@ CHANGELOG 与 docs/ 下的说明文档默认英文；`docs/superpowers/` 是开�
 2. 禁词扫描是词边界匹配（`update_time` 不误伤）；字符串字面量含禁词会被拒——这是有意行为
 3. 多语句检测引号/注释感知；块注释一律拒绝（防 `/*! */` 版本注释注入）；`EXPLAIN ANALYZE` 拒绝（会真实执行）
 4. 审计日志与结果存档**不可关闭**——这是只读工具的存在意义
-5. 快捷子命令（tables/schema/explain）只生成 SQL，必须走同一条闸门+审计+存档链路，不得绕过
+5. 快捷子命令（tables/schema/columns/explain）只生成 SQL，必须走同一条闸门+审计+存档链路，不得绕过；连接层 `RoqConn::query` / `query_first_string` 只接受 `GatedSql`（字段私有，仅 `gate()` 能构造），不得新增接受裸 `&str` 的查询入口
 6. `skill/roq/SKILL.md` 由 `include_str!` 嵌入二进制，**不得写入本机路径或内网库拓扑**（仓库公开分发）
 
 ## 模块速览
@@ -26,8 +26,10 @@ CHANGELOG 与 docs/ 下的说明文档默认英文；`docs/superpowers/` 是开�
 | --- | --- |
 | `cli.rs` | 参数解析与用法文本（手写解析，未知 flag 直接报用法错误） |
 | `config.rs` | profile 加载（`~/.roq/profiles.d` 一项目一文件，跨文件同名节报错） |
-| `gate.rs` | 本地只读闸门（白名单/多语句/禁词/注释） |
-| `query.rs` | 连接 + 会话只读断言 + 执行 |
+| `gate.rs` | 本地只读闸门（白名单/多语句/禁词/注释，按引擎分流方言），产出 `GatedSql` |
+| `conn.rs` | 连接适配层：MySQL / Oracle 驱动差异、会话只读断言、类型归一，对外只见 `RoqConn` |
+| `query.rs` | 执行编排：取行、输出、存档与审计 |
+| `dpapi.rs` | Windows DPAPI 密码加解密（仅 Windows 编译） |
 | `render.rs` | tsv/json/csv 渲染与行数、单元格限额 |
 | `audit.rs` | 审计日志（月度 jsonl）与结果存档 |
 | `cmd_config.rs` / `cmd_log.rs` / `cmd_skill.rs` / `cmd_diff.rs` | config / log / skill / diff 子命令 |
