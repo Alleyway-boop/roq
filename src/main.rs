@@ -4,7 +4,7 @@
 use std::env;
 use std::process::ExitCode;
 
-use roq::audit::{append_audit_log, audit_line, json_escape};
+use roq::audit::{append_audit_log, AuditEntry};
 use roq::cli::{materialize_sql, parse_command, Cli, Command};
 use roq::cmd_config;
 use roq::cmd_diff;
@@ -57,19 +57,18 @@ fn run_query(cli: Cli) -> ExitCode {
     let start = std::time::Instant::now();
     let Some(profile) = profiles.get(&cli.profile) else {
         eprintln!("配置 [{}] 不存在。--list 查看全部。", cli.profile);
-        append_audit_log(&audit_line(
-            &cli.profile,
-            // profile 不存在，引擎无从得知，记空串（与 db 空串同一约定）
-            "",
-            "",
-            cli.sql.as_deref().unwrap_or(""),
-            0,
-            false,
-            start.elapsed().as_millis(),
-            "config-error",
-            ",\"reason\":\"profile-missing\"",
-            "",
-        ));
+        // profile 不存在，引擎无从得知，engine/db 记空串（与 db 空串同一约定）
+        append_audit_log(
+            &AuditEntry {
+                profile: &cli.profile,
+                sql: cli.sql.as_deref().unwrap_or(""),
+                ms: start.elapsed().as_millis(),
+                outcome: "config-error",
+                reason: Some("profile-missing"),
+                ..Default::default()
+            }
+            .to_line(),
+        );
         return ExitCode::from(EXIT_USAGE);
     };
     // 手写 SQL 原样直取；快捷子命令按 profile 引擎物化为具体 SQL。
@@ -81,8 +80,16 @@ fn run_query(cli: Cli) -> ExitCode {
                 Ok(sql) => sql,
                 Err(msg) => {
                     eprintln!("[roq] {}", msg);
-                    append_audit_log(&audit_line(&cli.profile, profile.engine.as_str(), "", "", 0, false, 0,
-                        "config-error", &format!(",\"reason\":\"{}\"", json_escape(&msg)), ""));
+                    append_audit_log(
+                        &AuditEntry {
+                            profile: &cli.profile,
+                            engine: profile.engine.as_str(),
+                            outcome: "config-error",
+                            reason: Some(&msg),
+                            ..Default::default()
+                        }
+                        .to_line(),
+                    );
                     return ExitCode::from(EXIT_USAGE);
                 }
             },
@@ -93,18 +100,18 @@ fn run_query(cli: Cli) -> ExitCode {
         Ok(sql) => sql,
         Err(reason) => {
             eprintln!("[roq 闸门拒绝] {}", reason);
-            append_audit_log(&audit_line(
-                &cli.profile,
-                profile.engine.as_str(),
-                &profile.database,
-                &sql,
-                0,
-                false,
-                0,
-                "gate-rejected",
-                &format!(",\"reason\":\"{}\"", json_escape(&reason)),
-                "",
-            ));
+            append_audit_log(
+                &AuditEntry {
+                    profile: &cli.profile,
+                    engine: profile.engine.as_str(),
+                    db: &profile.database,
+                    sql: &sql,
+                    outcome: "gate-rejected",
+                    reason: Some(&reason),
+                    ..Default::default()
+                }
+                .to_line(),
+            );
             return ExitCode::from(EXIT_GATE_REJECTED);
         }
     };

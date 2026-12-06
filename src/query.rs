@@ -7,7 +7,7 @@ use std::io::{BufWriter, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use crate::audit::{append_audit_log, audit_line, json_escape, save_result};
+use crate::audit::{append_audit_log, save_result, AuditEntry};
 use crate::cli::Cli;
 use crate::config::Profile;
 use crate::conn::connect_readonly;
@@ -41,23 +41,21 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
                     result_file: &str,
                     code: u8|
      -> ExitCode {
-        let extra = if reason.is_empty() {
-            String::new()
-        } else {
-            format!(",\"reason\":\"{}\"", json_escape(reason))
-        };
-        append_audit_log(&audit_line(
-            &cli.profile,
-            profile.engine.as_str(),
-            &profile.database,
-            sql,
-            rows,
-            truncated,
-            start.elapsed().as_millis(),
-            outcome,
-            &extra,
-            result_file,
-        ));
+        append_audit_log(
+            &AuditEntry {
+                profile: &cli.profile,
+                engine: profile.engine.as_str(),
+                db: &profile.database,
+                sql,
+                rows,
+                truncated,
+                ms: start.elapsed().as_millis(),
+                outcome,
+                reason: Some(reason),
+                result_file,
+            }
+            .to_line(),
+        );
         ExitCode::from(code)
     };
     // 输出目标：--out 写文件（不可写即用法错误，查询不执行）；否则终端 stdout。

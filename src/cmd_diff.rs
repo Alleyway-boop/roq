@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use crate::audit::{append_audit_log, audit_line, json_escape};
+use crate::audit::{append_audit_log, AuditEntry};
 use crate::cli::DiffArgs;
 use crate::config::{load_config_sources, Profile};
 use crate::conn::connect_readonly;
@@ -71,10 +71,17 @@ pub fn run(args: DiffArgs) -> ExitCode {
             };
             let reason = format!("profile-missing: {}", missing);
             eprintln!("[roq diff] 配置 [{}] 不存在。--list 查看全部。", missing);
-            append_audit_log(&audit_line(
-                // 任一侧 profile 缺失即走此路径，引擎无从得知，记空串（与 db 空串同一约定）
-                &left_name, "", "", &raw_sql, 0, false, 0, "config-error", &reason, "",
-            ));
+            // 任一侧 profile 缺失即走此路径，引擎无从得知，engine/db 记空串（与 db 空串同一约定）
+            append_audit_log(
+                &AuditEntry {
+                    profile: &left_name,
+                    sql: &raw_sql,
+                    outcome: "config-error",
+                    reason: Some(&reason),
+                    ..Default::default()
+                }
+                .to_line(),
+            );
             return ExitCode::from(1);
         }
     };
@@ -84,18 +91,17 @@ pub fn run(args: DiffArgs) -> ExitCode {
             "[roq diff] {}",
             cross_engine_refusal(left_profile.engine.as_str(), right_profile.engine.as_str())
         );
-        append_audit_log(&audit_line(
-            &left_name,
-            left_profile.engine.as_str(),
-            "",
-            &raw_sql,
-            0,
-            false,
-            0,
-            "config-error",
-            ",\"reason\":\"cross-engine\"",
-            "",
-        ));
+        append_audit_log(
+            &AuditEntry {
+                profile: &left_name,
+                engine: left_profile.engine.as_str(),
+                sql: &raw_sql,
+                outcome: "config-error",
+                reason: Some("cross-engine"),
+                ..Default::default()
+            }
+            .to_line(),
+        );
         return ExitCode::from(1);
     }
     // 闸门一次（同一 SQL 两侧共用，引擎取左侧；跨引擎组合已在闸门前拒绝），拒绝即整体拒绝并留痕
@@ -103,18 +109,18 @@ pub fn run(args: DiffArgs) -> ExitCode {
         Ok(sql) => sql,
         Err(reason) => {
             eprintln!("[roq 闸门拒绝] {}", reason);
-            append_audit_log(&audit_line(
-                &left_name,
-                left_profile.engine.as_str(),
-                &left_profile.database,
-                &raw_sql,
-                0,
-                false,
-                0,
-                "gate-rejected",
-                &format!(",\"reason\":\"{}\"", json_escape(&reason)),
-                "",
-            ));
+            append_audit_log(
+                &AuditEntry {
+                    profile: &left_name,
+                    engine: left_profile.engine.as_str(),
+                    db: &left_profile.database,
+                    sql: &raw_sql,
+                    outcome: "gate-rejected",
+                    reason: Some(&reason),
+                    ..Default::default()
+                }
+                .to_line(),
+            );
             return ExitCode::from(2);
         }
     };
@@ -123,34 +129,37 @@ pub fn run(args: DiffArgs) -> ExitCode {
     for (name, profile) in [(&left_name, left_profile), (&right_name, right_profile)] {
         match fetch_side(profile, name, &sql, args.max_rows) {
             Ok(side) => {
-                append_audit_log(&audit_line(
-                    name,
-                    profile.engine.as_str(),
-                    &side.database,
-                    &sql,
-                    side.rows.len(),
-                    side.truncated,
-                    side.elapsed_ms,
-                    "ok",
-                    ",\"reason\":\"diff-side\"",
-                    "",
-                ));
+                append_audit_log(
+                    &AuditEntry {
+                        profile: name,
+                        engine: profile.engine.as_str(),
+                        db: &side.database,
+                        sql: &sql,
+                        rows: side.rows.len(),
+                        truncated: side.truncated,
+                        ms: side.elapsed_ms,
+                        outcome: "ok",
+                        reason: Some("diff-side"),
+                        result_file: "",
+                    }
+                    .to_line(),
+                );
                 sides.push(side);
             }
             Err((outcome, reason)) => {
                 eprintln!("[roq diff] {} 侧执行失败：{}", name, reason);
-                append_audit_log(&audit_line(
-                    name,
-                    profile.engine.as_str(),
-                    &profile.database,
-                    &sql,
-                    0,
-                    false,
-                    0,
-                    &outcome,
-                    &format!(",\"reason\":\"{}\"", json_escape(&reason)),
-                    "",
-                ));
+                append_audit_log(
+                    &AuditEntry {
+                        profile: name,
+                        engine: profile.engine.as_str(),
+                        db: &profile.database,
+                        sql: &sql,
+                        outcome: &outcome,
+                        reason: Some(&reason),
+                        ..Default::default()
+                    }
+                    .to_line(),
+                );
                 return ExitCode::from(if outcome == "config-error" { 1 } else { 3 });
             }
         }

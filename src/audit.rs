@@ -63,6 +63,46 @@ pub fn audit_line(
     )
 }
 
+/// 一条审计记录的具名字段形态：替代 10 个位置参数，字段不会被调换顺序。
+/// reason 为 Some 且非空时才输出 reason 键（与历史行格式一致）。
+#[derive(Debug, Default, Clone)]
+pub struct AuditEntry<'a> {
+    pub profile: &'a str,
+    pub engine: &'a str,
+    pub db: &'a str,
+    pub sql: &'a str,
+    pub rows: usize,
+    pub truncated: bool,
+    pub ms: u128,
+    pub outcome: &'a str,
+    pub reason: Option<&'a str>,
+    pub result_file: &'a str,
+}
+
+impl AuditEntry<'_> {
+    /// 序列化为 JSONL 一行。
+    pub fn to_line(&self) -> String {
+        let extra = match self.reason {
+            Some(reason) if !reason.is_empty() => {
+                format!(",\"reason\":\"{}\"", json_escape(reason))
+            }
+            _ => String::new(),
+        };
+        audit_line(
+            self.profile,
+            self.engine,
+            self.db,
+            self.sql,
+            self.rows,
+            self.truncated,
+            self.ms,
+            self.outcome,
+            &extra,
+            self.result_file,
+        )
+    }
+}
+
 /// 追加审计日志到 ~/.roq/logs/roq-YYYYMM.jsonl（按月分文件）。
 /// 尽力而为：写入失败仅告警，绝不影响查询本身。
 pub fn append_audit_log(entry: &str) {
@@ -135,7 +175,7 @@ pub fn save_result(
 
 #[cfg(test)]
 mod tests {
-    use super::{audit_line, json_escape};
+    use super::{audit_line, json_escape, AuditEntry};
 
     #[test]
     fn json_escape_covers_controls_and_quotes() {
@@ -149,5 +189,26 @@ mod tests {
     fn audit_line_carries_engine_after_profile() {
         let line = audit_line("dev", "oracle", "db", "", 1, false, 5, "ok", "", "");
         assert!(line.contains("\"profile\":\"dev\",\"engine\":\"oracle\""), "engine 紧随 profile：{}", line);
+    }
+
+    #[test]
+    fn audit_entry_emits_reason_only_when_present_and_escapes_it() {
+        let base = AuditEntry {
+            profile: "dev",
+            engine: "oracle",
+            outcome: "ok",
+            ..Default::default()
+        };
+        assert!(!base.to_line().contains("reason"), "无 reason 不应出现该键");
+        let empty = AuditEntry { reason: Some(""), ..base.clone() };
+        assert!(!empty.to_line().contains("reason"), "空 reason 不应出现该键");
+        let rejected = AuditEntry {
+            reason: Some("a\"b"),
+            outcome: "gate-rejected",
+            ..base
+        };
+        let line = rejected.to_line();
+        assert!(line.contains("\"reason\":\"a\\\"b\""), "reason 应被 JSON 转义：{}", line);
+        assert!(serde_json::from_str::<serde_json::Value>(&line).is_ok(), "整行应为合法 JSON：{}", line);
     }
 }
