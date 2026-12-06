@@ -13,6 +13,7 @@ use crate::audit::{append_audit_log, audit_line, json_escape};
 use crate::cli::DiffArgs;
 use crate::config::{load_config_sources, Profile};
 use crate::conn::connect_readonly;
+use crate::gate::GatedSql;
 use crate::gate::gate;
 use crate::render::{tsv_cell, CellValue};
 
@@ -173,7 +174,7 @@ pub fn run(args: DiffArgs) -> ExitCode {
 fn fetch_side(
     profile: &Profile,
     name: &str,
-    sql: &str,
+    sql: &GatedSql,
     max_rows: usize,
 ) -> Result<SideResult, (String, String)> {
     let start = Instant::now();

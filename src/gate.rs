@@ -194,9 +194,41 @@ fn strip_and_check(sql: &str, engine: Engine) -> Result<String, String> {
     Ok(out)
 }
 
+/// 已通过只读闸门的 SQL。字段私有：除 [`gate`] 外无法构造，
+/// 连接层只接受本类型，使"必须过闸门"由编译器保证而非调用约定。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatedSql(String);
+
+impl GatedSql {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for GatedSql {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for GatedSql {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// 内部固定探测语句（如 `config test` 的版本查询）：字面量由代码持有、不含用户输入，
+/// 但仍逐条过一遍 [`gate`]，保证连接层唯一入口始终是 [`GatedSql`]。
+/// 闸门拒绝即说明字面量本身写错，属程序缺陷，直接 panic 暴露。
+pub fn gate_internal_literal(literal: &'static str, engine: Engine) -> GatedSql {
+    gate(literal, engine).unwrap_or_else(|reason| panic!("内部探测语句被闸门拒绝：{literal}（{reason}）"))
+}
+
 /// 本地只读闸门：通过则返回规范化 SQL（已剥离行注释），否则返回拒绝原因。
 /// 按引擎分流首词白名单与注释/转义/引号方言；禁词表与全句扫描两引擎一致。
-pub fn gate(sql_raw: &str, engine: Engine) -> Result<String, String> {
+pub fn gate(sql_raw: &str, engine: Engine) -> Result<GatedSql, String> {
     let mut sql = sql_raw.trim().to_string();
     if sql.is_empty() {
         return Err("空语句".to_string());
@@ -253,7 +285,7 @@ pub fn gate(sql_raw: &str, engine: Engine) -> Result<String, String> {
             }
         }
     }
-    Ok(sql)
+    Ok(GatedSql(sql))
 }
 
 #[cfg(test)]
@@ -380,5 +412,26 @@ mod tests {
         assert!(gate("BEGIN NULL; END;", Engine::Oracle).is_err());
         assert!(gate("SELECT 1 FROM t FOR UPDATE", Engine::Oracle).is_err());
         assert!(gate("SELECT 1 FROM dual; SELECT 2 FROM dual", Engine::Oracle).is_err());
+    }
+
+    #[test]
+    fn oracle_backslash_before_closing_quote_is_literal_and_leaves_quote_unterminated() {
+        // oracle 引号内反斜杠是字面量：'a\' 已闭合，随后的 ' 开启一个未闭合字符串 → fail-closed 拒绝
+        let err = gate("SELECT 'a\\'' FROM dual", Engine::Oracle).unwrap_err();
+        assert!(err.contains("引号未闭合"), "应报引号未闭合：{}", err);
+    }
+
+    #[test]
+    fn oracle_trailing_line_comment_is_stripped() {
+        // 行尾 -- 在 oracle 下立即成为注释，须被剥离且不影响放行
+        let gated = gate("SELECT 1 FROM dual--", Engine::Oracle).unwrap();
+        assert!(!gated.contains("--"), "行尾注释应被剥离：{}", gated);
+    }
+
+    #[test]
+    fn oracle_hash_inside_string_literal_is_preserved() {
+        // 字符串字面量里的 # 既不是注释也不得被改写
+        let gated = gate("SELECT '#x' FROM dual", Engine::Oracle).unwrap();
+        assert!(gated.contains("'#x'"), "字面量内 # 应原样保留：{}", gated);
     }
 }

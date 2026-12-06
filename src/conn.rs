@@ -12,6 +12,7 @@ use mysql::{Conn, Opts, OptsBuilder, SslOpts};
 use oracledb::{Lob, Metadata as OracleMetadata, Row as OracleRow};
 
 use crate::config::{Engine, Profile};
+use crate::gate::GatedSql;
 use crate::render::{raw_cell, CellValue};
 
 /// 连接超时（秒）。
@@ -393,8 +394,10 @@ impl Iterator for RoqResult<'_> {
 }
 
 impl RoqConn {
-    /// 执行一条查询并返回流式结果。
-    pub fn query(&mut self, sql: &str) -> Result<RoqResult<'_>, String> {
+    /// 执行一条已过闸门的查询并返回流式结果。
+    /// 只接受 [`GatedSql`]：未过闸门的 SQL 在编译期就进不来。
+    pub fn query(&mut self, gated: &GatedSql) -> Result<RoqResult<'_>, String> {
+        let sql = gated.as_str();
         match self {
             RoqConn::Mysql(conn) => {
                 let result = conn.query_iter(sql).map_err(|e| e.to_string())?;
@@ -434,8 +437,9 @@ impl RoqConn {
         }
     }
 
-    /// 执行查询并取首行首列的字符串值（无行返回 None）。
-    pub fn query_first_string(&mut self, sql: &str) -> Result<Option<String>, String> {
+    /// 执行已过闸门的查询并取首行首列的字符串值（无行返回 None）。
+    pub fn query_first_string(&mut self, gated: &GatedSql) -> Result<Option<String>, String> {
+        let sql = gated.as_str();
         match self {
             RoqConn::Mysql(conn) => conn.query_first(sql).map_err(|e| e.to_string()),
             // 首格走与整行相同的映射（NUMBER 等类型同样精度保真），Text/Num 原样，Null 归 None

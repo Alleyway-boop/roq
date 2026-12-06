@@ -11,13 +11,15 @@ use crate::audit::{append_audit_log, audit_line, json_escape, save_result};
 use crate::cli::Cli;
 use crate::config::Profile;
 use crate::conn::connect_readonly;
+use crate::gate::GatedSql;
 use crate::render::{
     is_get_ddl, is_show_create, render_csv, render_json, terminal_max_cell, truncate_cell,
     tsv_cell, CellValue, OutputFormat,
 };
 
 /// 执行一条已过闸门的查询。所有退出路径（含失败）都会写审计日志。
-pub fn execute(cli: &Cli, profile: &Profile, sql: &str) -> ExitCode {
+pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
+    let sql: &str = gated.as_str();
     // --quiet 只抑制提示（prod 提醒/耗时统计等）；错误信息与退出码契约不受影响。
     let notice = |msg: String| {
         if !cli.quiet {
@@ -83,7 +85,7 @@ pub fn execute(cli: &Cli, profile: &Profile, sql: &str) -> ExitCode {
         Ok(conn) => conn,
         Err(reason) => return log_exit("connect-error", &reason, 0, false, "", 3),
     };
-    let mut result = match conn.query(sql) {
+    let mut result = match conn.query(gated) {
         Ok(result) => result,
         Err(e) => {
             eprintln!("[roq] 执行失败：{}", e);
