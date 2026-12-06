@@ -216,30 +216,38 @@ fn fetch_side(
     })
 }
 
-/// 单元格的类型感知编码：数值 n1 / 文本 s1 / NULL z。
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+/// 单元格之间的分隔字节（与历史 join("\x1f") 一致）。
+const CELL_SEPARATOR: u8 = 0x1f;
+
+fn fnv_feed(mut hash: u64, bytes: &[u8]) -> u64 {
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// 单元格的类型感知编码直接喂入哈希：数值 n1 / 文本 s1 / NULL z。
 /// tsv_cell 下 BIGINT 的 1 与 VARCHAR 的 '1' 同渲染为 "1"、NULL 与字面文本 "\N" 同渲染，
 /// 摘要若直接用渲染文本会把类型差异判成一致——对账必须区分。
-fn digest_cell(cell: &CellValue) -> String {
+fn digest_cell_into(hash: u64, cell: &CellValue) -> u64 {
     match cell {
-        CellValue::Null => "z".to_string(),
-        CellValue::Num(n) => format!("n{}", n),
-        CellValue::Text(t) => format!("s{}", t),
+        CellValue::Null => fnv_feed(hash, b"z"),
+        CellValue::Num(n) => fnv_feed(fnv_feed(hash, b"n"), n.as_bytes()),
+        CellValue::Text(t) => fnv_feed(fnv_feed(hash, b"s"), t.as_bytes()),
     }
 }
 
-/// 行 FNV-1a 摘要（对 digest_cell 拼接的整行计算）。
+/// 行 FNV-1a 摘要：输入字节序列与"各单元格编码以 0x1f 连接"完全一致，但不再逐行分配字符串。
 fn row_hash(row: &[CellValue]) -> u64 {
-    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let line = row
-        .iter()
-        .map(digest_cell)
-        .collect::<Vec<_>>()
-        .join("\x1f");
     let mut hash = FNV_OFFSET;
-    for byte in line.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
+    for (index, cell) in row.iter().enumerate() {
+        if index > 0 {
+            hash = fnv_feed(hash, &[CELL_SEPARATOR]);
+        }
+        hash = digest_cell_into(hash, cell);
     }
     hash
 }
@@ -498,6 +506,30 @@ mod tests {
         assert_ne!(row_digest(&a), row_digest(&c), "重复行分布不同应不同摘要");
         let d = [text_row(&["1"])];
         assert_ne!(row_digest(&a), row_digest(&d), "行数不同应不同摘要");
+    }
+
+    #[test]
+    fn row_hash_matches_fixed_fnv1a_values() {
+        // 固定 FNV-1a 输出：重写 row_hash 时输入字节序列（类型标记 + 0x1f 分隔）不得改变
+        let fnv = |bytes: &[u8]| {
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for byte in bytes {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            hash
+        };
+        let row = vec![
+            CellValue::Null,
+            CellValue::Num("1".into()),
+            CellValue::Text("中文".into()),
+        ];
+        assert_eq!(row_hash(&row), fnv("z\x1fn1\x1fs中文".as_bytes()));
+        assert_eq!(row_hash(&[]), fnv(b""));
+        assert_eq!(
+            row_hash(&[CellValue::Text(String::new())]),
+            fnv(b"s")
+        );
     }
 
     #[test]
