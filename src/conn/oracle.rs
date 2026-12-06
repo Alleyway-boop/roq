@@ -62,15 +62,9 @@ pub(super) fn oracle_connect(
     let config = oracledb::Config::default()
         .set_credentials(&profile.user, password)
         .set_connect_string(&connect_string)
-        .map_err(|e| {
-            eprintln!("[roq] 连接失败：{}", e);
-            e.to_string()
-        })?
+        .map_err(|e| e.to_string())?
         .set_transport_connect_timeout(Some(Duration::from_secs(CONNECT_TIMEOUT_SECS)));
-    oracledb::connect(config).map_err(|e| {
-        eprintln!("[roq] 连接失败：{}", e);
-        e.to_string()
-    })
+    oracledb::connect(config).map_err(|e| e.to_string())
 }
 
 /// 单元格映射：按列元数据 db_type 分派（NULL 统一经 Option 路径归 [`CellValue::Null`]）。

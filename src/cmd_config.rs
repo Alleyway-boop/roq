@@ -444,7 +444,7 @@ fn test(name: &str) -> Result<String, String> {
         .map_err(|e| format!("[{}] {}", name, e))?;
     // 建连与会话只读防护走统一适配层（与查询执行同一条链路）；失败文案由适配层给出
     let mut conn = connect_readonly(profile, &password, &|msg| eprintln!("{}", msg))
-        .map_err(|e| format!("[{}] {}", name, e))?;
+        .map_err(|e| format!("[{}] {}", name, e.message()))?;
     // 版本探测按引擎分流：字面量 SQL，但仍经闸门取得 GatedSql（连接层只认已过闸门的语句）
     let version_sql = gate_internal_literal(
         match profile.engine {
@@ -455,7 +455,7 @@ fn test(name: &str) -> Result<String, String> {
     );
     let version = conn
         .query_first_string(&version_sql)
-        .map_err(|e| format!("[{}] 查询版本失败：{}", name, e))?;
+        .map_err(|e| format!("[{}] 查询版本失败：{}", name, e.reason()))?;
     Ok(format!(
         "[{}] 连接成功 db={} server={} 会话只读=1（来源 {}）",
         name,

@@ -191,12 +191,11 @@ fn fetch_side(
     let password = profile
         .resolved_password(name)
         .map_err(|e| (Outcome::ConfigError.as_str().to_string(), e))?;
-    let mut conn =
-        connect_readonly(profile, &password, &|msg| eprintln!("{}", msg))
-            .map_err(|e| (Outcome::ConnectError.as_str().to_string(), e))?;
+    let mut conn = connect_readonly(profile, &password, &|msg| eprintln!("{}", msg))
+        .map_err(|e| (e.outcome().as_str().to_string(), e.reason().to_string()))?;
     let mut result = conn
         .query(sql)
-        .map_err(|e| (Outcome::ExecError.as_str().to_string(), e))?;
+        .map_err(|e| (e.outcome().as_str().to_string(), e.reason().to_string()))?;
     let columns: Vec<String> = result.columns().to_vec();
     let mut rows: Vec<Vec<CellValue>> = Vec::new();
     while rows.len() < max_rows {

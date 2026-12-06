@@ -43,9 +43,79 @@ impl Outcome {
     }
 }
 
+/// 连接与执行链路的结构化错误：变体决定审计 outcome 与退出码，
+/// `reason` 是写入审计的简短原因，`message` 是给用户看的 stderr 文案。
+/// 库层只构造错误、不打印；统一由调用方（query / cmd_diff / cmd_config）输出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoqError {
+    outcome: Outcome,
+    reason: String,
+    message: String,
+}
+
+impl RoqError {
+    pub fn new(outcome: Outcome, reason: impl Into<String>, message: impl Into<String>) -> Self {
+        RoqError {
+            outcome,
+            reason: reason.into(),
+            message: message.into(),
+        }
+    }
+
+    /// 连接失败（含建连、会话只读防护失败）。
+    pub fn connect(reason: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(Outcome::ConnectError, reason, message)
+    }
+
+    /// 语句执行或取行失败。
+    pub fn exec(reason: impl Into<String>) -> Self {
+        let reason = reason.into();
+        Self::new(Outcome::ExecError, reason.clone(), format!("[roq] 执行失败：{}", reason))
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        self.outcome
+    }
+
+    /// 审计 reason 字段。
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// 用户可见文案。
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for RoqError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RoqError {}
+
 #[cfg(test)]
 mod tests {
-    use super::Outcome;
+    use super::{Outcome, RoqError};
+
+    #[test]
+    fn roq_error_carries_outcome_reason_and_message() {
+        let err = RoqError::connect("session-readonly: boom", "[roq] 设置会话只读失败（中止查询）：boom");
+        assert_eq!(err.outcome(), Outcome::ConnectError);
+        assert_eq!(err.outcome().exit_code(), 3);
+        assert_eq!(err.reason(), "session-readonly: boom");
+        assert_eq!(err.to_string(), "[roq] 设置会话只读失败（中止查询）：boom");
+    }
+
+    #[test]
+    fn exec_error_maps_to_exec_outcome_with_prefixed_message() {
+        let err = RoqError::exec("syntax");
+        assert_eq!(err.outcome(), Outcome::ExecError);
+        assert_eq!(err.reason(), "syntax");
+        assert_eq!(err.message(), "[roq] 执行失败：syntax");
+    }
 
     #[test]
     fn outcome_strings_and_exit_codes_match_historical_contract() {

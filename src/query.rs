@@ -82,13 +82,16 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
     };
     let mut conn = match connect_readonly(profile, &password, &notice) {
         Ok(conn) => conn,
-        Err(reason) => return log_exit(Outcome::ConnectError, &reason, 0, false, ""),
+        Err(err) => {
+            eprintln!("{}", err);
+            return log_exit(err.outcome(), err.reason(), 0, false, "");
+        }
     };
     let mut result = match conn.query(gated) {
         Ok(result) => result,
-        Err(e) => {
-            eprintln!("[roq] 执行失败：{}", e);
-            return log_exit(Outcome::ExecError, &e, 0, false, "");
+        Err(err) => {
+            eprintln!("{}", err);
+            return log_exit(err.outcome(), err.reason(), 0, false, "");
         }
     };
     let columns: Vec<String> = result.columns().to_vec();
