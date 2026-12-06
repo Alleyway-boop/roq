@@ -100,6 +100,47 @@ pub fn extract_tokens(sql: &str) -> Vec<String> {
     tokens
 }
 
+/// 引擎方言差异的数据化描述：闸门扫描与白名单只读这些字段，不再逐处比较 Engine 枚举；
+/// 新增引擎只需补一份数据。
+#[derive(Debug, PartialEq, Eq)]
+struct Dialect {
+    /// `#` 是否为行注释（mysql 是；oracle 中是普通字符，如 OBJ#）。
+    hash_is_comment: bool,
+    /// `--` 是否立即成为注释（oracle 是；mysql 要求后随空白或行尾）。
+    dashdash_is_immediate_comment: bool,
+    /// 引号内反斜杠是否转义下一字符（mysql 是；oracle 为字面量）。
+    backslash_escapes: bool,
+    /// 反引号是否为合法标识符引号（mysql 是；oracle 非法，fail-closed 拒绝）。
+    backtick_allowed: bool,
+    /// 语句首关键词白名单。
+    leading_allowed: &'static [&'static str],
+}
+
+const MYSQL_DIALECT: Dialect = Dialect {
+    hash_is_comment: true,
+    dashdash_is_immediate_comment: false,
+    backslash_escapes: true,
+    backtick_allowed: true,
+    leading_allowed: LEADING_ALLOWED_MYSQL,
+};
+
+const ORACLE_DIALECT: Dialect = Dialect {
+    hash_is_comment: false,
+    dashdash_is_immediate_comment: true,
+    backslash_escapes: false,
+    backtick_allowed: false,
+    leading_allowed: LEADING_ALLOWED_ORACLE,
+};
+
+impl Dialect {
+    fn of(engine: Engine) -> &'static Dialect {
+        match engine {
+            Engine::Mysql => &MYSQL_DIALECT,
+            Engine::Oracle => &ORACLE_DIALECT,
+        }
+    }
+}
+
 /// 引号/注释感知扫描：剥离行注释（返回的语句语义等价、无注释）；
 /// 字符串与注释之外的 `;` 视为多语句注入；引号未闭合直接拒绝（fail-closed）。
 /// 方言分流（按 engine）：
@@ -116,6 +157,7 @@ fn strip_and_check(sql: &str, engine: Engine) -> Result<String, String> {
         Backtick,
         LineComment,
     }
+    let dialect = Dialect::of(engine);
     let chars: Vec<char> = sql.chars().collect();
     let mut out = String::with_capacity(sql.len());
     let mut state = ScanState::Normal;
@@ -133,15 +175,15 @@ fn strip_and_check(sql: &str, engine: Engine) -> Result<String, String> {
                     out.push(c);
                 }
                 '`' => {
-                    if engine == Engine::Oracle {
+                    if !dialect.backtick_allowed {
                         return Err("Oracle 不使用反引号（标识符用双引号包裹或直接书写）；请改写后重试".to_string());
                     }
                     state = ScanState::Backtick;
                     out.push(c);
                 }
-                '#' if engine == Engine::Mysql => state = ScanState::LineComment,
+                '#' if dialect.hash_is_comment => state = ScanState::LineComment,
                 // oracle 的 -- 立即注释（先于 mysql 分支匹配；mysql 走下方原条件）
-                '-' if engine == Engine::Oracle && chars.get(i + 1) == Some(&'-') => {
+                '-' if dialect.dashdash_is_immediate_comment && chars.get(i + 1) == Some(&'-') => {
                     state = ScanState::LineComment;
                     i += 1;
                 }
@@ -163,7 +205,7 @@ fn strip_and_check(sql: &str, engine: Engine) -> Result<String, String> {
                     '"'
                 };
                 // 反斜杠转义仅 mysql 生效；oracle 中为字面量，不消费下一字符
-                if engine == Engine::Mysql && c == '\\' && i + 1 < chars.len() {
+                if dialect.backslash_escapes && c == '\\' && i + 1 < chars.len() {
                     out.push(chars[i + 1]);
                     i += 1;
                 } else if c == quote {
@@ -252,10 +294,7 @@ pub fn gate(sql_raw: &str, engine: Engine) -> Result<GatedSql, String> {
     let Some(first) = tokens.first() else {
         return Err("未识别到任何语句关键词".to_string());
     };
-    let leading_allowed = match engine {
-        Engine::Mysql => LEADING_ALLOWED_MYSQL,
-        Engine::Oracle => LEADING_ALLOWED_ORACLE,
-    };
+    let leading_allowed = Dialect::of(engine).leading_allowed;
     if !leading_allowed.contains(&first.as_str()) {
         return Err(match engine {
             Engine::Mysql => format!(
@@ -290,7 +329,7 @@ pub fn gate(sql_raw: &str, engine: Engine) -> Result<GatedSql, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::gate;
+    use super::{gate, Dialect};
     use crate::config::Engine;
 
     #[test]
@@ -433,5 +472,17 @@ mod tests {
         // 字符串字面量里的 # 既不是注释也不得被改写
         let gated = gate("SELECT '#x' FROM dual", Engine::Oracle).unwrap();
         assert!(gated.contains("'#x'"), "字面量内 # 应原样保留：{}", gated);
+    }
+
+    #[test]
+    fn dialect_fields_match_engine_semantics() {
+        let mysql = Dialect::of(Engine::Mysql);
+        assert!(mysql.hash_is_comment && mysql.backslash_escapes && mysql.backtick_allowed);
+        assert!(!mysql.dashdash_is_immediate_comment);
+        assert!(mysql.leading_allowed.contains(&"SHOW"));
+        let oracle = Dialect::of(Engine::Oracle);
+        assert!(!oracle.hash_is_comment && !oracle.backslash_escapes && !oracle.backtick_allowed);
+        assert!(oracle.dashdash_is_immediate_comment);
+        assert_eq!(oracle.leading_allowed, &["SELECT", "WITH"]);
     }
 }
