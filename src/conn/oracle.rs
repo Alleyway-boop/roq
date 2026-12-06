@@ -54,7 +54,10 @@ fn hex_encode(bytes: &[u8]) -> String {
 /// Oracle 建连：host:port/service_name 直连（thin 驱动，无需 Instant Client）。
 /// ssl 在 profile 加载时已 fail-closed 拒绝，这里只可能走明文 TCP。
 /// 失败文案与 mysql 臂对齐（`[roq] 连接失败：{e}`）。
-pub(super) fn oracle_connect(profile: &Profile, password: &str) -> Result<oracledb::Connection, String> {
+pub(super) fn oracle_connect(
+    profile: &Profile,
+    password: &str,
+) -> Result<oracledb::Connection, String> {
     let connect_string = format!("{}:{}/{}", profile.host, profile.port, profile.database);
     let config = oracledb::Config::default()
         .set_credentials(&profile.user, password)
@@ -128,7 +131,10 @@ fn oracle_cell(
 }
 
 /// 整行映射为 [`CellValue`] 序列（列顺序 = 元数据顺序）。
-pub(super) fn oracle_row_cells(row: &OracleRow, metas: &[OracleMetadata]) -> Result<Vec<CellValue>, String> {
+pub(super) fn oracle_row_cells(
+    row: &OracleRow,
+    metas: &[OracleMetadata],
+) -> Result<Vec<CellValue>, String> {
     metas
         .iter()
         .enumerate()

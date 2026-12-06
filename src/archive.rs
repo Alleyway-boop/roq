@@ -53,4 +53,3 @@ pub fn save_result(
     }
     None
 }
-

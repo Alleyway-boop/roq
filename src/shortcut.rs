@@ -35,7 +35,11 @@ pub(crate) fn quoted_table_name(table: &str) -> Result<String, String> {
             table
         ));
     }
-    Ok(parts.iter().map(|p| format!("`{}`", p)).collect::<Vec<_>>().join("."))
+    Ok(parts
+        .iter()
+        .map(|p| format!("`{}`", p))
+        .collect::<Vec<_>>()
+        .join("."))
 }
 
 /// 生成 `SHOW CREATE TABLE`（完整 DDL）。
@@ -75,7 +79,10 @@ fn materialize_mysql(shortcut: &Shortcut) -> Result<String, String> {
     Ok(match shortcut {
         Shortcut::Tables(None) => "SHOW TABLES".to_string(),
         Shortcut::Tables(Some(pattern)) => {
-            format!("SHOW TABLES LIKE {}", like_pattern_literal(pattern, Engine::Mysql)?)
+            format!(
+                "SHOW TABLES LIKE {}",
+                like_pattern_literal(pattern, Engine::Mysql)?
+            )
         }
         Shortcut::Schema(table) => build_schema_sql(table)?,
         Shortcut::Columns(table, None) => {
