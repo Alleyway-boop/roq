@@ -105,7 +105,10 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
     let mut lines: Vec<String> = vec![columns.join("\t")];
     let mut raw_rows: Vec<Vec<CellValue>> = Vec::new();
     if cli.format == OutputFormat::Tsv {
-        let _ = writeln!(out, "{}", columns.join("\t"));
+        if let Err(e) = writeln!(out, "{}", columns.join("\t")) {
+            eprintln!("[roq] 写出结果失败：{}", e);
+            return log_exit("exec-error", &format!("write-output: {e}"), 0, false, "", 3);
+        }
     }
     let mut rows_out = 0usize;
     let mut truncated = false;
@@ -150,7 +153,17 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
                     })
                     .collect::<Vec<_>>()
                     .join("\t");
-                let _ = writeln!(out, "{}", display);
+                if let Err(e) = writeln!(out, "{}", display) {
+                    eprintln!("[roq] 写出结果失败：{}", e);
+                    return log_exit(
+                        "exec-error",
+                        &format!("write-output: {e}"),
+                        rows_out,
+                        false,
+                        "",
+                        3,
+                    );
+                }
             }
             OutputFormat::Json | OutputFormat::Csv => raw_rows.push(cells),
         }
@@ -161,18 +174,48 @@ pub fn execute(cli: &Cli, profile: &Profile, gated: &GatedSql) -> ExitCode {
     }
     match cli.format {
         OutputFormat::Json => {
-            let _ = writeln!(
+            if let Err(e) = writeln!(
                 out,
                 "{}",
                 render_json(&columns, &raw_rows, truncated, start.elapsed().as_millis())
-            );
+            ) {
+                eprintln!("[roq] 写出结果失败：{}", e);
+                return log_exit(
+                    "exec-error",
+                    &format!("write-output: {e}"),
+                    rows_out,
+                    truncated,
+                    "",
+                    3,
+                );
+            }
         }
         OutputFormat::Csv => {
-            let _ = writeln!(out, "{}", render_csv(&columns, &raw_rows));
+            if let Err(e) = writeln!(out, "{}", render_csv(&columns, &raw_rows)) {
+                eprintln!("[roq] 写出结果失败：{}", e);
+                return log_exit(
+                    "exec-error",
+                    &format!("write-output: {e}"),
+                    rows_out,
+                    truncated,
+                    "",
+                    3,
+                );
+            }
         }
         OutputFormat::Tsv => {}
     }
-    let _ = out.flush();
+    if let Err(e) = out.flush() {
+        eprintln!("[roq] 写出结果失败：{}", e);
+        return log_exit(
+            "exec-error",
+            &format!("write-output: {e}"),
+            rows_out,
+            truncated,
+            "",
+            3,
+        );
+    }
     // --out 替代自动存档（文件已是全量结果），审计 result 记该路径。
     let result_file = match &out_path {
         Some(path) => path.clone(),
